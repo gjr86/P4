@@ -21,3 +21,8 @@ $(TARGET): $(OBJS)
 clean:
 	rm -f $(TARGET) $(OBJS)
 
+run:
+	./nimd 5050
+
+testC:
+	./testc 

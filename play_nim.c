@@ -4,16 +4,16 @@
 #include "play_nim.h"
 
 int start(int **piles, int *numPiles) {
-    piles[0] = (int *)malloc(5 * sizeof(int));
-    if (piles[0] == NULL) { // malloc failed
+    *piles = (int *)malloc(5 * sizeof(int));
+    if (*piles == NULL) { // malloc failed
         return -1;
     }
-
-    *piles[0] = 1;
-    *(piles[0] + 1) = 3;
-    *(piles[0] + 2) = 5;
-    *(piles[0] + 3) = 7;
-    *(piles[0] + 4) = 9;
+    
+    (*piles)[0] = 1;
+    (*piles)[1] = 3;
+    (*piles)[2] = 5;
+    (*piles)[3] = 7;
+    (*piles)[4] = 9;
     *numPiles = 5;
     return 0;
 }
@@ -23,7 +23,7 @@ int move(int pile, int stones, int *piles, int numPiles) {
         return -1;
     }
     pile--;
-    if(piles[pile] < stones) { // removing more stones than exist
+    if(piles[pile] < stones || stones <= 0) { // removing more stones than exist
         return -1;
     }
     piles[pile] -= stones;
