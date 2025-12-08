@@ -111,7 +111,13 @@ int main(int argc, char *argv[]) {
 
         // Receive MOVE from current player
         char buf[MAX_WIRE_MSG];
-        readMessage(players[current].sock, buf, MAX_WIRE_MSG) ;
+        int r = readMessage(players[current].sock, buf, MAX_WIRE_MSG);
+        if (r <= 0) {
+            perror("readMessage");
+            fprintf(stderr, "Error reading from player %d (sock=%d)\n", players[current].playerNum, players[current].sock);
+            continue;
+        }
+        printf("Received (%d bytes) from player %d (sock=%d): %s\n", r, players[current].playerNum, players[current].sock, buf);
         int pile = -1, stones = -1;
         if (sscanf(buf, "0|%*2d|MOVE|%d|%d|", &pile, &stones) != 2) {
             // malformed MOVE
@@ -120,7 +126,16 @@ int main(int argc, char *argv[]) {
             continue;
         }
 
-        current = 1-current; // switch player
+        // Apply the move to the game state. Only switch players on success.
+        if (move(pile, stones, piles, numPiles) != 0) {
+            // invalid move (e.g., wrong pile/too many stones)
+            sprintf(msg, "0|18|FAIL|10 Invalid Move|\n");
+            write(players[current].sock, msg, strlen(msg));
+            continue;
+        }
+
+        // successful move; switch to other player
+        current = 1 - current;
     }
 
     // Game over
