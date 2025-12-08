@@ -13,31 +13,55 @@ typedef struct {
     int sock;
     char name[MAX_NAME+1];
     int playerNum; // 1 or 2
+    int inGame; // Handled as Boolean (0 or !0)
 } Player;
+
+// Returns 1 if the player has already opened (name is non-empty), 0 otherwise
+int hasAlreadyOpened(Player *player) {
+    return player->name[0] != '\0';
+}
 
 int readMessage(int sock, char *buf, int size) {
     char header[6];
+    
+    // Read the 5-byte header
     int n = read(sock, header, 5);
-    if (n != 5)
-        return -1;
+    if (n != 5) {
+        // Malformed header: return FAIL message immediately
+        snprintf(buf, size, "0|16|FAIL|10 INVALID|");
+        return strlen(buf);
+    }
 
     header[5] = '\0';
 
     int version, len;
-    if (sscanf(header, "%1d|%2d|", &version, &len) != 2)
-        return -1;
+    // Parse version and length
+    if (sscanf(header, "%1d|%2d|", &version, &len) != 2) {
+        snprintf(buf, size, "0|16|FAIL|10 INVALID|");
+        return strlen(buf);
+    }
 
-    if (version != 0)
-        return -1;
+    // Check protocol version
+    if (version != 0) {
+        snprintf(buf, size, "0|16|FAIL|10 INVALID|");
+        return strlen(buf);
+    }
 
-    if (len <= 0 || len >= size - 5)
-        return -1;
+    // Check length bounds
+    if (len <= 0 || len >= size - 5) {
+        snprintf(buf, size, "0|16|FAIL|10 INVALID|");
+        return strlen(buf);
+    }
 
     // Read payload
     int total = 0;
     while (total < len) {
         int r = read(sock, buf + 5 + total, len - total);
-        if (r <= 0) return -1;
+        if (r <= 0) {
+            // Error or EOF during payload read
+            snprintf(buf, size, "0|16|FAIL|10 INVALID|");
+            return strlen(buf);
+        }
         total += r;
     }
 
@@ -46,9 +70,12 @@ int readMessage(int sock, char *buf, int size) {
     buf[5 + len] = '\0';
 
     // Enforce final character must be '|'
-    if (buf[5 + len - 1] != '|')
-        return -1;
+    if (buf[5 + len - 1] != '|') {
+        snprintf(buf, size, "0|16|FAIL|10 INVALID|");
+        return strlen(buf);
+    }
 
+    printf("readMessage OK (%d bytes): \"%s\"\n", 5 + len, buf);
     return 5 + len;
 }
 
@@ -71,76 +98,164 @@ int main(int argc, char *argv[]) {
     printf("Waiting for players on port %d...\n", port);
 
     Player players[2];
-    for(int i=0;i<2;i++) {
+    for (int i = 0; i < 2; i++) {
         players[i].sock = accept(listenSock, NULL, NULL);
         char buf[MAX_WIRE_MSG];
+        char msg[MAX_WIRE_MSG];  // <-- define msg here
         readMessage(players[i].sock, buf, MAX_WIRE_MSG);
 
-        char name[MAX_NAME+1];
-        sscanf(buf, "0|%*2d|OPEN|%72[^|]|", name);
-        strncpy(players[i].name, name, MAX_NAME);
-        players[i].playerNum = i+1;
+        // If the client sent MOVE before finishing OPEN
+        if (strncmp(buf + 5, "MOVE|", 5) == 0) {
+            snprintf(msg, sizeof(msg), "0|20|FAIL|24 Not Playing|");
+            write(players[i].sock, msg, strlen(msg));
+            close(players[i].sock);
+            i--; // retry this slot
+            continue;
+        }
 
-        write(players[i].sock, "0|05|WAIT|\n", strlen("0|05|WAIT|\n"));
+        // Check if the player already sent OPEN
+        if (hasAlreadyOpened(&players[i])) {
+            snprintf(msg, sizeof(msg), "0|21|FAIL|23 Already Open|");
+            write(players[i].sock, msg, strlen(msg));
+            close(players[i].sock);
+            i--; // retry this slot
+            continue;
+        }
+        
+        // Must start with OPEN|
+        if (strncmp(buf + 5, "OPEN|", 5) != 0) {
+            snprintf(msg, sizeof(msg), "0|16|FAIL|10 Invalid|");
+            write(players[i].sock, msg, strlen(msg));
+            close(players[i].sock);
+            i--; // retry this slot
+            continue;
+        }
+
+        // Extract name
+        char name[MAX_NAME+1];
+        if (sscanf(buf, "0|%*2d|OPEN|%72[^|]|", name) != 1) {
+            snprintf(msg, sizeof(msg), "0|16|FAIL|10 Invalid|");
+            write(players[i].sock, msg, strlen(msg));
+            close(players[i].sock);
+            i--;
+            continue;
+        }
+
+        // Check for empty name
+        if (strlen(name) == 0) {
+            snprintf(msg, sizeof(msg), "0|16|FAIL|10 Invalid|");
+            write(players[i].sock, msg, strlen(msg));
+            close(players[i].sock);
+            i--;
+            continue;
+        }
+
+        // Check name length
+        if (strlen(name) > MAX_NAME) {
+            snprintf(msg, sizeof(msg), "0|18|FAIL|21 Long Name|");
+            write(players[i].sock, msg, strlen(msg));
+            close(players[i].sock);
+            i--;
+            continue;
+        }
+
+        // Check if name already in use
+        for (int j = 0; j < i; j++) {
+            if (strcmp(name, players[j].name) == 0) {
+                snprintf(msg, sizeof(msg), "0|24|FAIL|22 Already Playing|");
+                write(players[i].sock, msg, strlen(msg));
+                close(players[i].sock);
+                i--;
+                continue;
+            }
+        }
+
+        strncpy(players[i].name, name, MAX_NAME);
+        players[i].playerNum = i + 1;
+
+        // Send WAIT
+        write(players[i].sock, "0|05|WAIT|", strlen("0|05|WAIT|"));
         printf("Player %d connected: %s\n", i+1, players[i].name);
     }
 
     // Send NAME messages
+    char body[MAX_MSG];
     char msg[MAX_WIRE_MSG];
-    sprintf(msg, "0|%zu|NAME|1|%s|\n", sizeof(players[0].name), players[0].name);
+    int blen = snprintf(body, sizeof(body), "NAME|%d|%s|", 1, players[0].name);
+    sprintf(msg, "0|%02d|%s", blen, body);
     write(players[0].sock, msg, strlen(msg));
-    sprintf(msg, "0|%zu|NAME|2|%s|\n", sizeof(players[1].name), players[1].name);
+    players[0].inGame = 1;
+    blen = snprintf(body, sizeof(body), "NAME|%d|%s|", 2, players[1].name);
+    sprintf(msg, "0|%02d|%s", blen, body);    
     write(players[1].sock, msg, strlen(msg));
+    players[1].inGame = 1;
 
     // Initialize game
     int *piles = NULL;
     int numPiles = 0;
     start(&piles, &numPiles);
 
-    int current = 0; // player index
-    while(!isGameOver(piles, numPiles)) {
+    int current = 0; // index of current player (0 or 1)
+
+    while (!isGameOver(piles, numPiles)) {
         char body[MAX_MSG];
-        int blen = sprintf(body, "PLAY|%d|", players[current].playerNum);
+        char msg[MAX_WIRE_MSG];
+
+        // Construct PLAY body
+        int body_len = snprintf(body, sizeof(body), "PLAY|%d|", players[current].playerNum);
         for (int i = 0; i < numPiles; i++) {
-            blen += sprintf(body + blen, "%d%s", piles[i], i < numPiles - 1 ? " " : "");
+            body_len += snprintf(body + body_len, sizeof(body) - body_len, "%d%s",
+                                piles[i], i < numPiles - 1 ? " " : "");
         }
-        blen += sprintf(body + blen, "|");
-        sprintf(msg, "0|%02d|%s\n", blen, body);
-        write(players[0].sock, msg, strlen(msg));
-        write(players[1].sock, msg, strlen(msg));
+        body_len += snprintf(body + body_len, sizeof(body) - body_len, "|");
+
+        // Construct full wire message
+        int msg_len = snprintf(msg, sizeof(msg), "0|%02d|%s", body_len, body);
+
+        // Send exact length only
+        write(players[current].sock, msg, msg_len);
 
         // Receive MOVE from current player
         char buf[MAX_WIRE_MSG];
-        int r = readMessage(players[current].sock, buf, MAX_WIRE_MSG);
+        int r = readMessage(players[current].sock, buf, sizeof(buf));
         if (r <= 0) {
             perror("readMessage");
             fprintf(stderr, "Error reading from player %d (sock=%d)\n", players[current].playerNum, players[current].sock);
             continue;
         }
-        printf("Received (%d bytes) from player %d (sock=%d): %s\n", r, players[current].playerNum, players[current].sock, buf);
+
         int pile = -1, stones = -1;
         if (sscanf(buf, "0|%*2d|MOVE|%d|%d|", &pile, &stones) != 2) {
-            // malformed MOVE
-            sprintf(msg, "0|18|FAIL|10 Invalid|\n");
+            // Malformed MOVE
+            snprintf(msg, sizeof(msg), "0|16|FAIL|10 Invalid|");
             write(players[current].sock, msg, strlen(msg));
             continue;
         }
 
-        // Apply the move to the game state. Only switch players on success.
-        if (move(pile, stones, piles, numPiles) != 0) {
-            // invalid move (e.g., wrong pile/too many stones)
-            sprintf(msg, "0|18|FAIL|10 Invalid Move|\n");
+        // Validate move
+        if (pile < 1 || pile > numPiles || stones < 1 || stones > piles[pile - 1]) {
+            snprintf(msg, sizeof(msg), "0|26|FAIL|32 Pile Index|\n");
             write(players[current].sock, msg, strlen(msg));
             continue;
         }
 
-        // successful move; switch to other player
+        // Apply the move
+        move(pile, stones, piles, numPiles);
+
+        // Switch to the other player
         current = 1 - current;
     }
+    // Game over: current player just played, so winner is current + 1
+    int winner = current;
 
-    // Game over
-    int winner = (current==0)?2:1;
-    sprintf(msg, "0|18|OVER|%d|%d %d %d %d %d||\n", winner, piles[0], piles[1], piles[2], piles[3], piles[4]);
+    snprintf(msg, sizeof(msg), "0|18|OVER|%d|", winner);
+    int len = strlen(msg);
+    for (int i = 0; i < numPiles; i++) {
+        len += snprintf(msg + len, sizeof(msg) - len, "%d%s", piles[i], i < numPiles - 1 ? " " : "");
+    }
+    snprintf(msg + len, sizeof(msg) - len, "|");
+
+    // Send game-over to both players
     write(players[0].sock, msg, strlen(msg));
     write(players[1].sock, msg, strlen(msg));
 
