@@ -23,10 +23,10 @@ int move(int pile, int stones, int *piles, int numPiles) {
         return -1;
     }
 
-    if(piles[pile - 1] < stones || stones <= 0) { // removing more stones than exist
+    if(piles[pile] < stones || stones <= 0) { // removing more stones than exist
         return -1;
     }
-    piles[pile - 1] -= stones;
+    piles[pile] -= stones;
     return 0;
 }
 
