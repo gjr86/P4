@@ -113,7 +113,6 @@ int readMessage(int sock, char *buf, int size) {
 /* Handle a single game between two players */
 void playGame(Player p1, Player p2) {
     // Send WAIT to both
-    write(p1.sock, "0|05|WAIT|", strlen("0|05|WAIT|"));
     write(p2.sock, "0|05|WAIT|", strlen("0|05|WAIT|"));
 
     // Send NAME messages
@@ -122,11 +121,9 @@ void playGame(Player p1, Player p2) {
     int blen = snprintf(body, sizeof(body), "NAME|1|%s|", p1.name);
     sprintf(msg, "0|%02d|%s", blen, body);
     write(p1.sock, msg, strlen(msg));
-    write(p2.sock, msg, strlen(msg));
 
     blen = snprintf(body, sizeof(body), "NAME|2|%s|", p2.name);
     sprintf(msg, "0|%02d|%s", blen, body);
-    write(p1.sock, msg, strlen(msg));
     write(p2.sock, msg, strlen(msg));
 
     // Initialize game
@@ -142,7 +139,7 @@ void playGame(Player p1, Player p2) {
         char body[MAX_MSG];
         int blen = sprintf(body, "PLAY|%d|", players[current].playerNum);
         for (int i = 0; i < numPiles; i++) {
-            blen += sprintf(body + blen, "%d%s", piles[i], i < numPiles - 1 ? " " : "");
+            blen += sprintf(body + blen, "%d%s", piles[i], i <= numPiles - 1 ? " " : "");
         }
         blen += sprintf(body + blen, "|");
         char msg[MAX_WIRE_MSG];
@@ -167,7 +164,7 @@ void playGame(Player p1, Player p2) {
         }
 
         // Apply the move to the game state. Only switch players on success.
-        if (move(pile, stones, piles, numPiles) != 0) {
+        if (move(pile, stones, piles, numPiles) < 0) {
             // invalid move (e.g., wrong pile/too many stones)
             sprintf(msg, "0|25|FAIL|10 Invalid Move|");
             write(players[current].sock, msg, strlen(msg));
@@ -235,7 +232,7 @@ int main(int argc, char *argv[]) {
         char name[MAX_NAME+1];
         if (sscanf(buf, "0|%*2d|OPEN|%72[^|]|", name) != 1) {
             char msg[MAX_WIRE_MSG];
-            int blen = snprintf(msg, sizeof(msg), "FAIL|10 Invalid|\n");
+            int blen = snprintf(msg, sizeof(msg), "FAIL|10 Invalid|");
             char out[MAX_WIRE_MSG];
             int mlen = snprintf(out, sizeof(out), "0|%02d|%s", blen, msg);
             write(clientSock, out, mlen);
@@ -246,7 +243,7 @@ int main(int argc, char *argv[]) {
         /* Reject if name already in an active game */
         if (isPlayerInActiveGames(name)) {
             char msg[MAX_WIRE_MSG];
-            int blen = snprintf(msg, sizeof(msg), "FAIL|25 Already Connected|\n");
+            int blen = snprintf(msg, sizeof(msg), "FAIL|25 Already Connected|");
             char out[MAX_WIRE_MSG];
             int mlen = snprintf(out, sizeof(out), "0|%02d|%s", blen, msg);
             write(clientSock, out, mlen);
@@ -260,7 +257,7 @@ int main(int argc, char *argv[]) {
             strncpy(waitingName, name, MAX_NAME);
             /* Send WAIT */
             char msg[MAX_WIRE_MSG];
-            int blen = snprintf(msg, sizeof(msg), "WAIT|\n");
+            int blen = snprintf(msg, sizeof(msg), "WAIT|");
             char out[MAX_WIRE_MSG];
             int mlen = snprintf(out, sizeof(out), "0|%02d|%s", blen, msg);
             write(clientSock, out, mlen);

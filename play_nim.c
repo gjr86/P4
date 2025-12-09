@@ -19,7 +19,7 @@ int start(int **piles, int *numPiles) {
 }
 
 int move(int pile, int stones, int *piles, int numPiles) {
-    if(pile <= 0 || pile > numPiles) { // pile doesnt exist
+    if(pile < 0 || pile >= numPiles) { // pile doesnt exist
         return -1;
     }
 
